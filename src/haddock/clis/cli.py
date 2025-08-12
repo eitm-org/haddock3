@@ -17,6 +17,7 @@ import os, sys
 from pathlib import Path
 import shutil
 from glob import glob
+import re
 
 from haddock import log
 from haddock.core.defaults import RUNDIR
@@ -89,18 +90,26 @@ def clean_outputs(data_dir) -> None:
 
     for f in tsv_files:
         tsv_f = pd.read_csv(f, sep='\t')
-        pdb_list += tsv_f['model'].tolist()[0:5]
+        tsv_f['file_path'] = tsv_f['model']
         tsv_f['model'] = [os.path.basename(stage) for stage in tsv_f['model']]
         tsv_list += [tsv_f]
     
     files_dir = str(data_dir) + "-files"
     tsv_df = pd.concat(tsv_list)
+    tsv_df["module"] = tsv_df["model"].apply(lambda m: re.split(r"[_\.]", m)[0])
     tsv_df.to_csv(Path(files_dir, "caprieval_stats.csv"))
 
-    os.mkdir(Path(files_dir, "pdbs"))
-    for p in pdb_list:
-        p = str(data_dir) + p[5:]
-        shutil.copy(p + ".gz", Path(files_dir, "pdbs"))
+    df_filtered = (
+        tsv_df[tsv_df["dockq"] > 0.8]
+        .sort_values(by=["module", "score"])
+        .groupby("module", group_keys=False)
+        .head(5)
+    )
+    
+    os.makedirs(Path(files_dir, "best_pdbs"), exist_ok=True)
+    for _, row in df_filtered.iterrows():
+        pdb_src = str(data_dir) + row["file_path"][5:] + ".gz"
+        shutil.copy(pdb_src, Path(files_dir, "best_pdbs"))
 
     shutil.make_archive(Path(files_dir, os.path.basename(data_dir)), 'zip', data_dir)
     shutil.rmtree(data_dir)
